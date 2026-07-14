@@ -1,0 +1,30 @@
+{
+  "template": "https://github.com/astroufsc/chimera-template",
+  "commit": "0177dff80a2c4e7fcdb67a2f775a1379ba62fb81",
+  "checkout": null,
+  "context": {
+    "cookiecutter": {
+      "project_name": "Qhy",
+      "project_slug": "chimera-qhy",
+      "package_name": "chimera_qhy",
+      "__module_name": "qhy",
+      "project_short_description": "Chimera camera plugin for QHY cameras (QHY600M / QHY600PH-M)",
+      "author_name": "William Schoenell",
+      "author_email": "wschoenell@gmail.com",
+      "github_username": "astroufsc",
+      "version": "0.1.0",
+      "license": "GPL-2.0-or-later",
+      "python_version": "3.13",
+      "include_instrument": "yes",
+      "include_controller": "no",
+      "__instrument_class_name": "QhyInstrument",
+      "__controller_class_name": "QhyController",
+      "__instrument_module_name": "qhyinstrument",
+      "__controller_module_name": "qhycontroller",
+      "year": "2026",
+      "_template": "https://github.com/astroufsc/chimera-template",
+      "_commit": "0177dff80a2c4e7fcdb67a2f775a1379ba62fb81"
+    }
+  },
+  "directory": null
+}

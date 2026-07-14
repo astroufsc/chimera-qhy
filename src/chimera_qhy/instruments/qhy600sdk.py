@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2025-present William Schoenell <wschoenell@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
 import ctypes
@@ -5,7 +7,6 @@ import ctypes.util
 import os
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Optional
 
 
 class QhyCcdError(RuntimeError):
@@ -31,7 +32,7 @@ class StreamMode(IntEnum):
     LIVE = 1
 
 
-def _resolve_sdk_library_path(explicit_path: Optional[str] = None) -> str:
+def _resolve_sdk_library_path(explicit_path: str | None = None) -> str:
     if explicit_path:
         return explicit_path
 
@@ -39,7 +40,11 @@ def _resolve_sdk_library_path(explicit_path: Optional[str] = None) -> str:
     if env_path:
         return env_path
 
-    for p in ("/usr/local/lib/libqhyccd.so", "/usr/lib64/libqhyccd.so", "/usr/lib/libqhyccd.so"):
+    for p in (
+        "/usr/local/lib/libqhyccd.so",
+        "/usr/lib64/libqhyccd.so",
+        "/usr/lib/libqhyccd.so",
+    ):
         if os.path.exists(p):
             return p
 
@@ -69,7 +74,7 @@ class QhyCcdSdk:
     - Not store camera global state (camera handle, ROI, etc.).
     """
 
-    def __init__(self, library_path: Optional[str] = None):
+    def __init__(self, library_path: str | None = None):
         lib_path = _resolve_sdk_library_path(library_path)
         self._lib = ctypes.CDLL(lib_path)
         self._configure_signatures()
@@ -95,10 +100,17 @@ class QhyCcdSdk:
         self._lib.SetQHYCCDStreamMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
         self._lib.GetQHYCCDNumberOfReadModes.restype = ctypes.c_int
-        self._lib.GetQHYCCDNumberOfReadModes.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+        self._lib.GetQHYCCDNumberOfReadModes.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+        ]
 
         self._lib.GetQHYCCDReadModeName.restype = ctypes.c_int
-        self._lib.GetQHYCCDReadModeName.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p]
+        self._lib.GetQHYCCDReadModeName.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_char_p,
+        ]
 
         self._lib.GetQHYCCDReadModeResolution.restype = ctypes.c_int
         self._lib.GetQHYCCDReadModeResolution.argtypes = [
@@ -127,13 +139,21 @@ class QhyCcdSdk:
         self._lib.GetQHYCCDParam.argtypes = [ctypes.c_void_p, ctypes.c_int]
 
         self._lib.SetQHYCCDParam.restype = ctypes.c_int
-        self._lib.SetQHYCCDParam.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_double]
+        self._lib.SetQHYCCDParam.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_int,
+            ctypes.c_double,
+        ]
 
         self._lib.SetQHYCCDBitsMode.restype = ctypes.c_int
         self._lib.SetQHYCCDBitsMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
 
         self._lib.SetQHYCCDBinMode.restype = ctypes.c_int
-        self._lib.SetQHYCCDBinMode.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+        self._lib.SetQHYCCDBinMode.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_uint32,
+            ctypes.c_uint32,
+        ]
 
         self._lib.SetQHYCCDResolution.restype = ctypes.c_int
         self._lib.SetQHYCCDResolution.argtypes = [
@@ -194,13 +214,17 @@ class QhyCcdSdk:
         return int(handle)
 
     def close_camera(self, handle: int) -> None:
-        self._check_success(self._lib.CloseQHYCCD(self._as_handle(handle)), "CloseQHYCCD")
+        self._check_success(
+            self._lib.CloseQHYCCD(self._as_handle(handle)), "CloseQHYCCD"
+        )
 
     def set_stream_mode(self, handle: int, mode: StreamMode) -> None:
         if mode not in StreamMode:
             raise TypeError("mode must be a StreamMode")
         self._check_success(
-            self._lib.SetQHYCCDStreamMode(self._as_handle(handle), ctypes.c_uint32(int(mode))),
+            self._lib.SetQHYCCDStreamMode(
+                self._as_handle(handle), ctypes.c_uint32(int(mode))
+            ),
             "SetQHYCCDStreamMode",
         )
 
@@ -210,7 +234,9 @@ class QhyCcdSdk:
     def get_readout_modes_count(self, handle: int) -> int:
         n = ctypes.c_uint32()
         self._check_success(
-            self._lib.GetQHYCCDNumberOfReadModes(self._as_handle(handle), ctypes.byref(n)),
+            self._lib.GetQHYCCDNumberOfReadModes(
+                self._as_handle(handle), ctypes.byref(n)
+            ),
             "GetQHYCCDNumberOfReadModes",
         )
         return int(n.value)
@@ -243,7 +269,9 @@ class QhyCcdSdk:
 
     def set_readout_mode(self, handle: int, index: int) -> None:
         self._check_success(
-            self._lib.SetQHYCCDReadMode(self._as_handle(handle), ctypes.c_uint32(int(index))),
+            self._lib.SetQHYCCDReadMode(
+                self._as_handle(handle), ctypes.c_uint32(int(index))
+            ),
             "SetQHYCCDReadMode",
         )
 
@@ -282,7 +310,9 @@ class QhyCcdSdk:
 
     def set_bits_per_pixel(self, handle: int, bits: int) -> None:
         self._check_success(
-            self._lib.SetQHYCCDBitsMode(self._as_handle(handle), ctypes.c_uint32(int(bits))),
+            self._lib.SetQHYCCDBitsMode(
+                self._as_handle(handle), ctypes.c_uint32(int(bits))
+            ),
             "SetQHYCCDBitsMode",
         )
 
@@ -290,7 +320,9 @@ class QhyCcdSdk:
         if control_id not in ControlId:
             raise TypeError("control_id must be a ControlId")
         self._check_success(
-            self._lib.SetQHYCCDParam(self._as_handle(handle), int(control_id), ctypes.c_double(float(value))),
+            self._lib.SetQHYCCDParam(
+                self._as_handle(handle), int(control_id), ctypes.c_double(float(value))
+            ),
             "SetQHYCCDParam",
         )
 
@@ -302,7 +334,14 @@ class QhyCcdSdk:
     def is_control_available(self, handle: int, control_id: ControlId) -> bool:
         if control_id not in ControlId:
             raise TypeError("control_id must be a ControlId")
-        return int(self._lib.IsQHYCCDControlAvailable(self._as_handle(handle), int(control_id))) == 0
+        return (
+            int(
+                self._lib.IsQHYCCDControlAvailable(
+                    self._as_handle(handle), int(control_id)
+                )
+            )
+            == 0
+        )
 
     def set_binning(self, handle: int, bin_x: int, bin_y: int) -> None:
         self._check_success(
@@ -314,7 +353,9 @@ class QhyCcdSdk:
             "SetQHYCCDBinMode",
         )
 
-    def set_roi(self, handle: int, left: int, top: int, width: int, height: int) -> None:
+    def set_roi(
+        self, handle: int, left: int, top: int, width: int, height: int
+    ) -> None:
         self._check_success(
             self._lib.SetQHYCCDResolution(
                 self._as_handle(handle),
@@ -327,9 +368,14 @@ class QhyCcdSdk:
         )
 
     def start_single_frame_exposure(self, handle: int) -> None:
-        self._check_success(self._lib.ExpQHYCCDSingleFrame(self._as_handle(handle)), "ExpQHYCCDSingleFrame")
+        self._check_success(
+            self._lib.ExpQHYCCDSingleFrame(self._as_handle(handle)),
+            "ExpQHYCCDSingleFrame",
+        )
 
-    def read_single_frame(self, handle: int, buffer_len: int) -> tuple[int, int, int, int, bytearray]:
+    def read_single_frame(
+        self, handle: int, buffer_len: int
+    ) -> tuple[int, int, int, int, bytearray]:
         """Read one frame into a buffer of size buffer_len.
 
         Returns: (width, height, bits_per_pixel, channels, buffer)

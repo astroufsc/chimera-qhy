@@ -1,11 +1,12 @@
+# SPDX-FileCopyrightText: 2025-present William Schoenell <wschoenell@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict
 
 import numpy as np
 
-from qhy600sdk import ControlId, QhyChipInfo, StreamMode
+from chimera_qhy.instruments.qhy600sdk import ControlId, QhyChipInfo, StreamMode
 
 
 @dataclass
@@ -22,7 +23,7 @@ class _MockCamera:
     roi_width: int = 9600
     roi_height: int = 6422
 
-    params: Dict[ControlId, float] = field(default_factory=dict)
+    params: dict[ControlId, float] = field(default_factory=dict)
 
     last_frame: np.ndarray | None = None
 
@@ -43,7 +44,7 @@ class QhyCcdSdkMock:
         self._full_h = int(image_height)
         self._initialized = False
         self._next_handle = 1
-        self._cams: Dict[int, _MockCamera] = {}
+        self._cams: dict[int, _MockCamera] = {}
 
         print(f"[QhyCcdSdkMock] init (sensor={self._full_w}x{self._full_h})")
 
@@ -107,7 +108,9 @@ class QhyCcdSdkMock:
         return names.get(int(index), f"Mode{index}")
 
     def get_readout_mode_resolution(self, handle: int, index: int) -> tuple[int, int]:
-        print(f"[QhyCcdSdkMock] get_readout_mode_resolution(handle={handle}, index={index})")
+        print(
+            f"[QhyCcdSdkMock] get_readout_mode_resolution(handle={handle}, index={index})"
+        )
         return self._full_w, self._full_h
 
     def set_readout_mode(self, handle: int, index: int) -> None:
@@ -132,24 +135,34 @@ class QhyCcdSdkMock:
         self._cams[int(handle)].bits_per_pixel = int(bits)
 
     def set_parameter(self, handle: int, control_id: ControlId, value: float) -> None:
-        print(f"[QhyCcdSdkMock] set_parameter(handle={handle}, control_id={control_id}, value={value})")
+        print(
+            f"[QhyCcdSdkMock] set_parameter(handle={handle}, control_id={control_id}, value={value})"
+        )
         self._cams[int(handle)].params[control_id] = float(value)
 
     def get_parameter(self, handle: int, control_id: ControlId) -> float:
-        print(f"[QhyCcdSdkMock] get_parameter(handle={handle}, control_id={control_id})")
+        print(
+            f"[QhyCcdSdkMock] get_parameter(handle={handle}, control_id={control_id})"
+        )
         return float(self._cams[int(handle)].params.get(control_id, 0.0))
 
     def is_control_available(self, handle: int, control_id: ControlId) -> bool:
-        print(f"[QhyCcdSdkMock] is_control_available(handle={handle}, control_id={control_id})")
+        print(
+            f"[QhyCcdSdkMock] is_control_available(handle={handle}, control_id={control_id})"
+        )
         return True
 
     def set_binning(self, handle: int, bin_x: int, bin_y: int) -> None:
-        print(f"[QhyCcdSdkMock] set_binning(handle={handle}, bin_x={bin_x}, bin_y={bin_y})")
+        print(
+            f"[QhyCcdSdkMock] set_binning(handle={handle}, bin_x={bin_x}, bin_y={bin_y})"
+        )
         cam = self._cams[int(handle)]
         cam.bin_x = max(1, int(bin_x))
         cam.bin_y = max(1, int(bin_y))
 
-    def set_roi(self, handle: int, left: int, top: int, width: int, height: int) -> None:
+    def set_roi(
+        self, handle: int, left: int, top: int, width: int, height: int
+    ) -> None:
         print(
             f"[QhyCcdSdkMock] set_roi(handle={handle}, left={left}, top={top}, width={width}, height={height})"
         )
@@ -175,23 +188,27 @@ class QhyCcdSdkMock:
 
         scale = max(0.1, min(50.0, (exptime_us / 1_000_000.0) * (gain / 10.0)))
         base = np.linspace(0, 1.0, h, dtype=np.float32)[:, None]
-        img_f = (base * 1000.0 + rng.normal(0.0, 10.0, size=(h, w)).astype(np.float32)) * scale
+        img_f = (
+            base * 1000.0 + rng.normal(0.0, 10.0, size=(h, w)).astype(np.float32)
+        ) * scale
 
-        #apply binning
+        # apply binning
         if cam.bin_x > 1 or cam.bin_y > 1:
             img_f = img_f.reshape(
                 (h // cam.bin_y, cam.bin_y, w // cam.bin_x, cam.bin_x)
             ).sum(axis=(1, 3))
-
-
 
         if bpp == 16:
             cam.last_frame = np.clip(img_f, 0, 65535).astype(np.uint16)
         else:
             cam.last_frame = np.clip(img_f / 256.0, 0, 255).astype(np.uint8)
 
-    def read_single_frame(self, handle: int, buffer_len: int) -> tuple[int, int, int, int, bytearray]:
-        print(f"[QhyCcdSdkMock] read_single_frame(handle={handle}, buffer_len={buffer_len})")
+    def read_single_frame(
+        self, handle: int, buffer_len: int
+    ) -> tuple[int, int, int, int, bytearray]:
+        print(
+            f"[QhyCcdSdkMock] read_single_frame(handle={handle}, buffer_len={buffer_len})"
+        )
         cam = self._cams[int(handle)]
         if cam.last_frame is None:
             # If caller forgot to expose, create one.
@@ -204,7 +221,9 @@ class QhyCcdSdkMock:
 
         needed = int(w * h * (bpp // 8))
         if int(buffer_len) < needed:
-            raise RuntimeError(f"Buffer too small: buffer_len={buffer_len}, needed={needed}")
+            raise RuntimeError(
+                f"Buffer too small: buffer_len={buffer_len}, needed={needed}"
+            )
 
         out = bytearray(int(buffer_len))
         out[:needed] = frame.tobytes(order="C")

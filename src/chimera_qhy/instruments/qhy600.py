@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: 2025-present William Schoenell <wschoenell@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
 import datetime as dt
@@ -7,7 +9,7 @@ from chimera.core.lock import lock
 from chimera.instruments.camera import CameraBase
 from chimera.interfaces.camera import CameraFeature, CameraStatus, ReadoutMode
 
-from qhy600mdriver import QHY600MDriver
+from chimera_qhy.instruments.qhy600mdriver import QHY600MDriver
 
 
 class QHY600(CameraBase):
@@ -29,7 +31,6 @@ class QHY600(CameraBase):
 
         self["device"] = "USB"
 
-        self._current_ccd = 1 << 1
         self._current_adc = 1 << 2
 
     @lock
@@ -39,7 +40,12 @@ class QHY600(CameraBase):
         self._current_readout_mode = self["readout_mode_index"]
 
         self._adcs = {"16 bit": self._current_adc}
-        self._binnings = {"1x1": self._current_readout_mode, "2x2": self._current_readout_mode, "3x3": self._current_readout_mode, "4x4": self._current_readout_mode}
+        self._binnings = {
+            "1x1": self._current_readout_mode,
+            "2x2": self._current_readout_mode,
+            "3x3": self._current_readout_mode,
+            "4x4": self._current_readout_mode,
+        }
         self._binning_factors = {"1x1": 1, "2x2": 2, "3x3": 3, "4x4": 4}
 
         self._last_frame_start: dt.datetime | None = None
@@ -100,9 +106,6 @@ class QHY600(CameraBase):
             return self._has_cooler
         return False
 
-    def get_current_ccd(self):
-        return self._current_ccd
-
     def get_adcs(self):
         return self._adcs
 
@@ -138,7 +141,7 @@ class QHY600(CameraBase):
             roi=(left, top, width, height),
         )
 
-        self._last_frame_start = dt.datetime.utcnow()
+        self._last_frame_start = dt.datetime.now(dt.UTC).replace(tzinfo=None)
 
         t = 0.0
         while t < exptime_s:
@@ -164,7 +167,7 @@ class QHY600(CameraBase):
             self.readout_complete(None, CameraStatus.ABORTED)
             return None
 
-        proxy = self._save_image(
+        image = self._save_image(
             image_request,
             img,
             {
@@ -174,5 +177,5 @@ class QHY600(CameraBase):
             },
         )
 
-        self.readout_complete(proxy, CameraStatus.OK)
-        return proxy
+        self.readout_complete(image.url(), CameraStatus.OK)
+        return image

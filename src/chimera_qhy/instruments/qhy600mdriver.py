@@ -1,20 +1,26 @@
+# SPDX-FileCopyrightText: 2025-present William Schoenell <wschoenell@gmail.com>
+# SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 import numpy as np
 
-from qhy600sdk import ControlId, QhyCcdSdk, QhyChipInfo, StreamMode
-from qhy600sdk_mock import QhyCcdSdkMock
+from chimera_qhy.instruments.qhy600sdk import (
+    ControlId,
+    QhyCcdSdk,
+    QhyChipInfo,
+    StreamMode,
+)
+from chimera_qhy.instruments.qhy600sdk_mock import QhyCcdSdkMock
 
 
 @dataclass
 class Qhy600State:
-    camera_id: Optional[bytes] = None
-    camera_handle: Optional[int] = None
-    chip_info: Optional[QhyChipInfo] = None
+    camera_id: bytes | None = None
+    camera_handle: int | None = None
+    chip_info: QhyChipInfo | None = None
 
     readout_mode_index: int = 1
     gain: float = 10.0
@@ -47,7 +53,9 @@ class QHY600MDriver:
         self._sdk: QhyCcdSdk | QhyCcdSdkMock
         self._use_mock_sdk = bool(use_mock_sdk)
 
-        self.state = Qhy600State(readout_mode_index=int(readout_mode_index), gain=float(gain))
+        self.state = Qhy600State(
+            readout_mode_index=int(readout_mode_index), gain=float(gain)
+        )
 
     def open(self) -> None:
         if self._use_mock_sdk:
@@ -77,7 +85,9 @@ class QHY600MDriver:
             w, h = self._sdk.get_readout_mode_resolution(self.state.camera_handle, idx)
             self.log.info("Readout mode %d: %s (%dx%d)", idx, name, w, h)
 
-        self._sdk.set_readout_mode(self.state.camera_handle, self.state.readout_mode_index)
+        self._sdk.set_readout_mode(
+            self.state.camera_handle, self.state.readout_mode_index
+        )
         self._sdk.set_stream_mode(self.state.camera_handle, StreamMode.SINGLE_FRAME)
 
         self._sdk.initialize_camera(self.state.camera_handle)
@@ -140,8 +150,12 @@ class QHY600MDriver:
             self.state.roi_left = 0
             self.state.roi_top = 0
 
-            self.state.roi_width = self.state.chip_info.image_width_px // self.state.bin_factor
-            self.state.roi_height = self.state.chip_info.image_height_px // self.state.bin_factor
+            self.state.roi_width = (
+                self.state.chip_info.image_width_px // self.state.bin_factor
+            )
+            self.state.roi_height = (
+                self.state.chip_info.image_height_px // self.state.bin_factor
+            )
 
         self.log.info(
             "Starting exposure: %.3fs (bin=%dx%d, roi=%d,%d %dx%d)",
@@ -154,11 +168,19 @@ class QHY600MDriver:
             self.state.roi_height,
         )
 
-        self._sdk.set_bits_per_pixel(self.state.camera_handle, self.state.bits_per_pixel)
-        self._sdk.set_parameter(self.state.camera_handle, ControlId.GAIN, self.state.gain)
-        self._sdk.set_parameter(self.state.camera_handle, ControlId.EXPOSURE_US, exposure_us)
+        self._sdk.set_bits_per_pixel(
+            self.state.camera_handle, self.state.bits_per_pixel
+        )
+        self._sdk.set_parameter(
+            self.state.camera_handle, ControlId.GAIN, self.state.gain
+        )
+        self._sdk.set_parameter(
+            self.state.camera_handle, ControlId.EXPOSURE_US, exposure_us
+        )
 
-        self._sdk.set_binning(self.state.camera_handle, self.state.bin_factor, self.state.bin_factor)
+        self._sdk.set_binning(
+            self.state.camera_handle, self.state.bin_factor, self.state.bin_factor
+        )
         self._sdk.set_roi(
             self.state.camera_handle,
             self.state.roi_left,
@@ -169,7 +191,9 @@ class QHY600MDriver:
 
         self._sdk.start_single_frame_exposure(self.state.camera_handle)
 
-    def start_readout(self, mode: int, top: int, left: int, width: int, height: int) -> np.ndarray:
+    def start_readout(
+        self, mode: int, top: int, left: int, width: int, height: int
+    ) -> np.ndarray:
         """Readout the last exposed frame."""
 
         if not self._sdk or not self.state.camera_handle:
@@ -202,10 +226,14 @@ class QHY600MDriver:
         bytes_per_pixel = max(1, self.state.bits_per_pixel // 8)
         buffer_len = int(self.state.roi_width * self.state.roi_height * bytes_per_pixel)
 
-        frame_w, frame_h, bpp, channels, buf = self._sdk.read_single_frame(self.state.camera_handle, buffer_len)
+        frame_w, frame_h, bpp, channels, buf = self._sdk.read_single_frame(
+            self.state.camera_handle, buffer_len
+        )
 
         if channels != 1:
-            raise RuntimeError(f"Unexpected channel count {channels} (this plugin is for monochrome cameras)")
+            raise RuntimeError(
+                f"Unexpected channel count {channels} (this plugin is for monochrome cameras)"
+            )
 
         dtype = np.uint16 if bpp == 16 else np.uint8
         needed_bytes = int(frame_w * frame_h * (bpp // 8))
@@ -217,17 +245,23 @@ class QHY600MDriver:
     def get_temperature(self) -> float:
         if not self._sdk or not self.state.camera_handle:
             raise RuntimeError("Camera not open")
-        return self._sdk.get_parameter(self.state.camera_handle, ControlId.TEMPERATURE_C)
+        return self._sdk.get_parameter(
+            self.state.camera_handle, ControlId.TEMPERATURE_C
+        )
 
     def has_cooler(self) -> bool:
         if not self._sdk or not self.state.camera_handle:
             raise RuntimeError("Camera not open")
-        return self._sdk.is_control_available(self.state.camera_handle, ControlId.COOLER)
+        return self._sdk.is_control_available(
+            self.state.camera_handle, ControlId.COOLER
+        )
 
     def start_cooling(self, temp_c: float) -> None:
         if not self._sdk or not self.state.camera_handle:
             raise RuntimeError("Camera not open")
-        self._sdk.set_parameter(self.state.camera_handle, ControlId.COOLER, float(temp_c))
+        self._sdk.set_parameter(
+            self.state.camera_handle, ControlId.COOLER, float(temp_c)
+        )
         self.state.cooling = True
         self.state.setpoint = float(temp_c)
 

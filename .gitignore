@@ -1,49 +1,55 @@
+# Python
+__pycache__/
 *.py[cod]
-
-# C extensions
+*$py.class
 *.so
-
-# Packages
-*.egg
-*.egg-info
-dist
-build
-eggs
-parts
-bin
-var
-sdist
-develop-eggs
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
 .installed.cfg
-lib
-lib64
+*.egg
+MANIFEST
 
-# eclipse files
-.settings
-.project
-.pydevproject
-
-# Installer logs
-pip-log.txt
-
-# Unit test / coverage reports
-.coverage
-.tox
-nosetests.xml
-
-#Translations
-*.mo
-
-#Mr Developer
-.mr.developer.cfg
-
-#Mac DS_STORE
-.DS_Store
-
-#Documentation auxfiles
-doc.pdf
-
-.idea
-.noseids
+# Virtual environments
+.env
 .venv
-__pycache__
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.hypothesis/
+
+# Ruff
+.ruff_cache/
+
+# uv
+uv.lock
+
+# OS
+.DS_Store
+Thumbs.db

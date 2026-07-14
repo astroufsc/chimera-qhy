@@ -14,7 +14,7 @@ Installation
 From this folder:
 
 ```bash
-pip install -e .
+uv sync
 ```
 
 Requirements
