@@ -74,6 +74,9 @@ def camera():
     cam = manager.add_class(QHY600, "qhy", {"fake": True}, start=True)
     yield cam
     manager.shutdown()
+    # also stop the bus: its queue workers are non-daemon threads and would
+    # otherwise block interpreter exit
+    bus.shutdown()
 
 
 def test_interface_information(camera):
