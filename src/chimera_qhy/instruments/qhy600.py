@@ -72,6 +72,20 @@ class QHY600(CameraBase):
         self._has_cooler = self.drv.has_cooler()
         self.log.info("Camera has cooler: %s", self._has_cooler)
 
+        setpoint = self["temperature_setpoint"]
+        if setpoint is not None:
+            if self._has_cooler:
+                self.log.info(
+                    "Applying startup temperature setpoint: %.1f C", float(setpoint)
+                )
+                self.start_cooling(float(setpoint))
+            else:
+                self.log.warning(
+                    "temperature_setpoint=%s configured but camera has no cooler; "
+                    "not starting cooling",
+                    setpoint,
+                )
+
     @lock
     def __stop__(self):
         self.log.info("Stopping QHY600 camera")

@@ -54,9 +54,10 @@ For local development without the QHY SDK or a camera connected, enable the mock
 camera:
   type: QHY600
   name: qhy600m
-  use_mock_sdk: true
+  fake: true
 ```
 
+(`fake:` is the chimera config key; it enables the driver's mock SDK.)
 This mock prints each SDK call and generates a synthetic image that changes with ROI/binning/exposure/gain.
 
 Contact
