@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 import numpy as np
 
 from chimera_qhy.instruments.qhy600sdk import ControlId, QhyChipInfo, StreamMode
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -32,7 +35,7 @@ class QhyCcdSdkMock:
     """Mock implementation of QhyCcdSdk for local testing.
 
     Behavior:
-    - Every method prints when called.
+    - Every method logs when called.
     - Only image-affecting operations (binning, ROI, exposure/read) update state and
       generate the synthetic image.
 
@@ -46,27 +49,27 @@ class QhyCcdSdkMock:
         self._next_handle = 1
         self._cams: dict[int, _MockCamera] = {}
 
-        print(f"[QhyCcdSdkMock] init (sensor={self._full_w}x{self._full_h})")
+        log.debug("init (sensor=%dx%d)", self._full_w, self._full_h)
 
     def initialize_sdk(self) -> None:
-        print("[QhyCcdSdkMock] initialize_sdk")
+        log.debug("initialize_sdk")
         self._initialized = True
 
     def shutdown_sdk(self) -> None:
-        print("[QhyCcdSdkMock] shutdown_sdk")
+        log.debug("shutdown_sdk")
         self._initialized = False
         self._cams.clear()
 
     def scan_cameras(self) -> int:
-        print("[QhyCcdSdkMock] scan_cameras")
+        log.debug("scan_cameras")
         return 1
 
     def get_camera_id(self, index: int = 0) -> bytes:
-        print(f"[QhyCcdSdkMock] get_camera_id(index={index})")
+        log.debug("get_camera_id(index=%d)", index)
         return b"QHY600M-MOCK"
 
     def open_camera(self, camera_id: bytes) -> int:
-        print(f"[QhyCcdSdkMock] open_camera(camera_id={camera_id!r})")
+        log.debug("open_camera(camera_id=%r)", camera_id)
         if not self._initialized:
             raise RuntimeError("SDK not initialized")
 
@@ -84,22 +87,22 @@ class QhyCcdSdkMock:
         return handle
 
     def close_camera(self, handle: int) -> None:
-        print(f"[QhyCcdSdkMock] close_camera(handle={handle})")
+        log.debug("close_camera(handle=%d)", handle)
         self._cams.pop(int(handle), None)
 
     def set_stream_mode(self, handle: int, mode: StreamMode) -> None:
-        print(f"[QhyCcdSdkMock] set_stream_mode(handle={handle}, mode={mode})")
+        log.debug("set_stream_mode(handle=%d, mode=%s)", handle, mode)
         self._cams[int(handle)].stream_mode = mode
 
     def initialize_camera(self, handle: int) -> None:
-        print(f"[QhyCcdSdkMock] initialize_camera(handle={handle})")
+        log.debug("initialize_camera(handle=%d)", handle)
 
     def get_readout_modes_count(self, handle: int) -> int:
-        print(f"[QhyCcdSdkMock] get_readout_modes_count(handle={handle})")
+        log.debug("get_readout_modes_count(handle=%d)", handle)
         return 3
 
     def get_readout_mode_name(self, handle: int, index: int) -> str:
-        print(f"[QhyCcdSdkMock] get_readout_mode_name(handle={handle}, index={index})")
+        log.debug("get_readout_mode_name(handle=%d, index=%d)", handle, index)
         names = {
             0: "Photographic",
             1: "High Gain",
@@ -108,17 +111,15 @@ class QhyCcdSdkMock:
         return names.get(int(index), f"Mode{index}")
 
     def get_readout_mode_resolution(self, handle: int, index: int) -> tuple[int, int]:
-        print(
-            f"[QhyCcdSdkMock] get_readout_mode_resolution(handle={handle}, index={index})"
-        )
+        log.debug("get_readout_mode_resolution(handle=%d, index=%d)", handle, index)
         return self._full_w, self._full_h
 
     def set_readout_mode(self, handle: int, index: int) -> None:
-        print(f"[QhyCcdSdkMock] set_readout_mode(handle={handle}, index={index})")
+        log.debug("set_readout_mode(handle=%d, index=%d)", handle, index)
         self._cams[int(handle)].readout_mode_index = int(index)
 
     def get_chip_info(self, handle: int) -> QhyChipInfo:
-        print(f"[QhyCcdSdkMock] get_chip_info(handle={handle})")
+        log.debug("get_chip_info(handle=%d)", handle)
         cam = self._cams[int(handle)]
         return QhyChipInfo(
             chip_width_mm=36.0,
@@ -131,31 +132,28 @@ class QhyCcdSdkMock:
         )
 
     def set_bits_per_pixel(self, handle: int, bits: int) -> None:
-        print(f"[QhyCcdSdkMock] set_bits_per_pixel(handle={handle}, bits={bits})")
+        log.debug("set_bits_per_pixel(handle=%d, bits=%d)", handle, bits)
         self._cams[int(handle)].bits_per_pixel = int(bits)
 
     def set_parameter(self, handle: int, control_id: ControlId, value: float) -> None:
-        print(
-            f"[QhyCcdSdkMock] set_parameter(handle={handle}, control_id={control_id}, value={value})"
+        log.debug(
+            "set_parameter(handle=%d, control_id=%s, value=%s)",
+            handle,
+            control_id,
+            value,
         )
         self._cams[int(handle)].params[control_id] = float(value)
 
     def get_parameter(self, handle: int, control_id: ControlId) -> float:
-        print(
-            f"[QhyCcdSdkMock] get_parameter(handle={handle}, control_id={control_id})"
-        )
+        log.debug("get_parameter(handle=%d, control_id=%s)", handle, control_id)
         return float(self._cams[int(handle)].params.get(control_id, 0.0))
 
     def is_control_available(self, handle: int, control_id: ControlId) -> bool:
-        print(
-            f"[QhyCcdSdkMock] is_control_available(handle={handle}, control_id={control_id})"
-        )
+        log.debug("is_control_available(handle=%d, control_id=%s)", handle, control_id)
         return True
 
     def set_binning(self, handle: int, bin_x: int, bin_y: int) -> None:
-        print(
-            f"[QhyCcdSdkMock] set_binning(handle={handle}, bin_x={bin_x}, bin_y={bin_y})"
-        )
+        log.debug("set_binning(handle=%d, bin_x=%d, bin_y=%d)", handle, bin_x, bin_y)
         cam = self._cams[int(handle)]
         cam.bin_x = max(1, int(bin_x))
         cam.bin_y = max(1, int(bin_y))
@@ -163,8 +161,13 @@ class QhyCcdSdkMock:
     def set_roi(
         self, handle: int, left: int, top: int, width: int, height: int
     ) -> None:
-        print(
-            f"[QhyCcdSdkMock] set_roi(handle={handle}, left={left}, top={top}, width={width}, height={height})"
+        log.debug(
+            "set_roi(handle=%d, left=%d, top=%d, width=%d, height=%d)",
+            handle,
+            left,
+            top,
+            width,
+            height,
         )
         cam = self._cams[int(handle)]
         cam.roi_left = max(0, int(left))
@@ -173,7 +176,7 @@ class QhyCcdSdkMock:
         cam.roi_height = max(1, int(height))
 
     def start_single_frame_exposure(self, handle: int) -> None:
-        print(f"[QhyCcdSdkMock] start_single_frame_exposure(handle={handle})")
+        log.debug("start_single_frame_exposure(handle=%d)", handle)
         cam = self._cams[int(handle)]
 
         w = cam.roi_width
@@ -206,9 +209,7 @@ class QhyCcdSdkMock:
     def read_single_frame(
         self, handle: int, buffer_len: int
     ) -> tuple[int, int, int, int, bytearray]:
-        print(
-            f"[QhyCcdSdkMock] read_single_frame(handle={handle}, buffer_len={buffer_len})"
-        )
+        log.debug("read_single_frame(handle=%d, buffer_len=%d)", handle, buffer_len)
         cam = self._cams[int(handle)]
         if cam.last_frame is None:
             # If caller forgot to expose, create one.
