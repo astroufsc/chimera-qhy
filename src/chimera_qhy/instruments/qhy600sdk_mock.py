@@ -190,21 +190,23 @@ class QhyCcdSdkMock:
         rng = np.random.default_rng(seed)
 
         scale = max(0.1, min(50.0, (exptime_us / 1_000_000.0) * (gain / 10.0)))
+        # The driver already reduced the ROI to post-binning dimensions before
+        # calling set_roi, so (w, h) is the final frame size — do NOT bin again.
         base = np.linspace(0, 1.0, h, dtype=np.float32)[:, None]
         img_f = (
             base * 1000.0 + rng.normal(0.0, 10.0, size=(h, w)).astype(np.float32)
         ) * scale
 
-        # apply binning
-        if cam.bin_x > 1 or cam.bin_y > 1:
-            img_f = img_f.reshape(
-                (h // cam.bin_y, cam.bin_y, w // cam.bin_x, cam.bin_x)
-            ).sum(axis=(1, 3))
-
         if bpp == 16:
             cam.last_frame = np.clip(img_f, 0, 65535).astype(np.uint16)
         else:
             cam.last_frame = np.clip(img_f / 256.0, 0, 255).astype(np.uint8)
+
+    def cancel_exposure(self, handle: int) -> None:
+        log.debug("cancel_exposure(handle=%d)", handle)
+        cam = self._cams.get(int(handle))
+        if cam is not None:
+            cam.last_frame = None
 
     def read_single_frame(
         self, handle: int, buffer_len: int

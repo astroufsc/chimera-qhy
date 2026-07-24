@@ -171,6 +171,9 @@ class QhyCcdSdk:
         self._lib.ExpQHYCCDSingleFrame.restype = ctypes.c_int
         self._lib.ExpQHYCCDSingleFrame.argtypes = [ctypes.c_void_p]
 
+        self._lib.CancelQHYCCDExposingAndReadout.restype = ctypes.c_int
+        self._lib.CancelQHYCCDExposingAndReadout.argtypes = [ctypes.c_void_p]
+
         self._lib.GetQHYCCDSingleFrame.restype = ctypes.c_int
         self._lib.GetQHYCCDSingleFrame.argtypes = [
             ctypes.c_void_p,
@@ -371,6 +374,12 @@ class QhyCcdSdk:
         self._check_success(
             self._lib.ExpQHYCCDSingleFrame(self._as_handle(handle)),
             "ExpQHYCCDSingleFrame",
+        )
+
+    def cancel_exposure(self, handle: int) -> None:
+        self._check_success(
+            self._lib.CancelQHYCCDExposingAndReadout(self._as_handle(handle)),
+            "CancelQHYCCDExposingAndReadout",
         )
 
     def read_single_frame(

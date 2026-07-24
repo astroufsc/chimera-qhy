@@ -161,6 +161,7 @@ class QHY600(CameraBase):
         while t < exptime_s:
             if self.abort.is_set():
                 status = CameraStatus.ABORTED
+                self.drv.cancel_exposure()
                 break
             time.sleep(0.1)
             t += 0.1

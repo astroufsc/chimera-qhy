@@ -46,6 +46,60 @@ def test_mock_driver_open_close():
     drv.close()
 
 
+@pytest.mark.parametrize(
+    "bin_factor,roi,expected_shape",
+    [
+        (1, (0, 0, 9600, 6422), (6422, 9600)),
+        (2, (0, 0, 9600, 6422), (3211, 4800)),
+        (3, (0, 0, 9600, 6422), (2140, 3200)),
+        (1, (1000, 1000, 2000, 2000), (2000, 2000)),
+        (2, (1000, 1000, 2000, 2000), (1000, 1000)),
+    ],
+)
+def test_driver_expose_readout_shapes(bin_factor, roi, expected_shape):
+    """Full expose + readout through the mock SDK for full-frame and windowed,
+    binned and unbinned reads. Guards against the ROI/binning regressions
+    (odd binned dimensions used to crash, and binned reads came back half-size).
+    """
+    import logging
+
+    drv = QHY600MDriver(
+        logging.getLogger("test"),
+        readout_mode_index=0,
+        gain=10.0,
+        use_mock_sdk=True,
+    )
+    drv.open()
+    left, top, width, height = roi
+    drv.start_exposure(0.01, bin_factor=bin_factor, roi=roi)
+    img = drv.start_readout(0, top, left, width, height)
+    assert img.shape == expected_shape
+    drv.close()
+
+
+def test_driver_binned_window_origin_is_scaled():
+    """A binned sub-window must place its origin in post-binning coordinates,
+    matching the (also post-binning) size handed to the SDK.
+    """
+    import logging
+
+    drv = QHY600MDriver(
+        logging.getLogger("test"), readout_mode_index=0, gain=10.0, use_mock_sdk=True
+    )
+    drv.open()
+    drv.start_exposure(0.01, bin_factor=2, roi=(1000, 1000, 2000, 2000))
+    assert (drv.state.roi_left, drv.state.roi_top) == (500, 500)
+    assert (drv.state.roi_width, drv.state.roi_height) == (1000, 1000)
+    drv.close()
+
+
+def test_driver_close_before_open_is_safe():
+    import logging
+
+    drv = QHY600MDriver(logging.getLogger("test"), use_mock_sdk=True)
+    drv.close()  # must not raise even though open() was never called
+
+
 def _free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

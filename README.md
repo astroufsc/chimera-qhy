@@ -40,7 +40,7 @@ Add to your `chimera.config`:
 camera:
   type: QHY600
   name: qhy600m
-  readout_mode_index: 1
+  readout_mode_index: 0
   gain: 10.0
   # sdk_library_path: /usr/local/lib/libqhyccd.so
 ```
@@ -58,7 +58,7 @@ camera:
 ```
 
 (`fake:` is the chimera config key; it enables the driver's mock SDK.)
-This mock prints each SDK call and generates a synthetic image that changes with ROI/binning/exposure/gain.
+This mock logs each SDK call (at DEBUG) and generates a synthetic image that changes with ROI/binning/exposure/gain.
 
 Contact
 -------

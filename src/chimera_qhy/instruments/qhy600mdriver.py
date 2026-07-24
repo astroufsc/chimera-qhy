@@ -50,7 +50,7 @@ class QHY600MDriver:
     ):
         self.log = chimera_logger
         self._sdk_library_path = sdk_library_path
-        self._sdk: QhyCcdSdk | QhyCcdSdkMock
+        self._sdk: QhyCcdSdk | QhyCcdSdkMock | None = None
         self._use_mock_sdk = bool(use_mock_sdk)
 
         self.state = Qhy600State(
@@ -135,17 +135,18 @@ class QHY600MDriver:
 
         exptime_s = float(exptime_s)
         exposure_us = exptime_s * 1_000_000.0
-        self.log.info("ROI RECEIVED")
-        self.log.info(roi)
 
         self.state.bin_factor = max(1, int(bin_factor))
 
         if roi is not None:
+            # The SDK wants origin and size in the same (post-binning) space:
+            # SetQHYCCDResolution is called after SetQHYCCDBinMode, so divide
+            # both the origin and the extent by the binning factor.
             left, top, width, height = roi
-            self.state.roi_left = max(0, int(left))
-            self.state.roi_top = max(0, int(top))
-            self.state.roi_width = max(1, int(width // self.state.bin_factor))
-            self.state.roi_height = max(1, int(height // self.state.bin_factor))
+            self.state.roi_left = max(0, int(left) // self.state.bin_factor)
+            self.state.roi_top = max(0, int(top) // self.state.bin_factor)
+            self.state.roi_width = max(1, int(width) // self.state.bin_factor)
+            self.state.roi_height = max(1, int(height) // self.state.bin_factor)
         elif self.state.chip_info:
             self.state.roi_left = 0
             self.state.roi_top = 0
@@ -191,6 +192,15 @@ class QHY600MDriver:
 
         self._sdk.start_single_frame_exposure(self.state.camera_handle)
 
+    def cancel_exposure(self) -> None:
+        """Abort an in-progress exposure/readout on the camera."""
+        if not self._sdk or not self.state.camera_handle:
+            return
+        try:
+            self._sdk.cancel_exposure(self.state.camera_handle)
+        except Exception:
+            self.log.exception("Error cancelling exposure")
+
     def start_readout(
         self, mode: int, top: int, left: int, width: int, height: int
     ) -> np.ndarray:
@@ -199,10 +209,14 @@ class QHY600MDriver:
         if not self._sdk or not self.state.camera_handle:
             raise RuntimeError("Camera not open")
 
-        req_left = max(0, int(left))
-        req_top = max(0, int(top))
-        req_w = max(1, int(width))
-        req_h = max(1, int(height))
+        # The window arrives in unbinned pixels; state.roi_* is post-binning,
+        # so scale the request down before comparing (avoids a spurious warning
+        # on every binned readout).
+        bin_factor = max(1, self.state.bin_factor)
+        req_left = max(0, int(left) // bin_factor)
+        req_top = max(0, int(top) // bin_factor)
+        req_w = max(1, int(width) // bin_factor)
+        req_h = max(1, int(height) // bin_factor)
 
         if (
             req_left != self.state.roi_left
