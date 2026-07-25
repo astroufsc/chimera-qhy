@@ -14,7 +14,7 @@ Installation
 From this folder:
 
 ```bash
-pip install -e .
+uv sync
 ```
 
 Requirements
@@ -40,7 +40,7 @@ Add to your `chimera.config`:
 camera:
   type: QHY600
   name: qhy600m
-  readout_mode_index: 1
+  readout_mode_index: 0
   gain: 10.0
   # sdk_library_path: /usr/local/lib/libqhyccd.so
 ```
@@ -54,10 +54,11 @@ For local development without the QHY SDK or a camera connected, enable the mock
 camera:
   type: QHY600
   name: qhy600m
-  use_mock_sdk: true
+  fake: true
 ```
 
-This mock prints each SDK call and generates a synthetic image that changes with ROI/binning/exposure/gain.
+(`fake:` is the chimera config key; it enables the driver's mock SDK.)
+This mock logs each SDK call (at DEBUG) and generates a synthetic image that changes with ROI/binning/exposure/gain.
 
 Contact
 -------
