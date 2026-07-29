@@ -11,6 +11,10 @@ from chimera.interfaces.camera import CameraFeature, CameraStatus, ReadoutMode
 
 from chimera_qhy.instruments.qhy600mdriver import QHY600MDriver
 
+# stays in the INSTRUME header only when neither the config nor the SDK
+# names the camera (so a QHY600C reports itself as such)
+DEFAULT_CAMERA_MODEL = "QHY600M"
+
 
 class QHY600(CameraBase):
     """QHY600 camera as a Chimera instrument."""
@@ -24,6 +28,9 @@ class QHY600(CameraBase):
         "readout_mode_index": 0,
         "gain": 10.0,
         "fake": False,
+        # INSTRUME/CCD header text
+        "camera_model": DEFAULT_CAMERA_MODEL,
+        "ccd_model": "Sony IMX455",
     }
 
     def __init__(self):
@@ -68,6 +75,11 @@ class QHY600(CameraBase):
         )
 
         self.drv.open()
+
+        # the SDK camera id is "<model>-<serial>", e.g. QHY600M-a216b44a28d848f36
+        camera_id = self.drv.state.camera_id
+        if camera_id and self["camera_model"] == DEFAULT_CAMERA_MODEL:
+            self["camera_model"] = camera_id.decode(errors="replace").split("-")[0]
 
         self._has_cooler = self.drv.has_cooler()
         self.log.info("Camera has cooler: %s", self._has_cooler)

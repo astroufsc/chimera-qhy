@@ -142,6 +142,12 @@ def test_interface_information(camera):
     assert len(modes) == 1
 
 
+def test_model_metadata(camera):
+    # the mock SDK answers "QHY600M-MOCK"; INSTRUME takes the model part
+    assert camera["camera_model"] == "QHY600M"
+    assert camera["ccd_model"] == "Sony IMX455"
+
+
 def test_interface_cooling(camera):
     from chimera.interfaces.camera import CameraFeature
 
