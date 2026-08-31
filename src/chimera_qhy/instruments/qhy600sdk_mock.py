@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -10,6 +11,12 @@ import numpy as np
 from chimera_qhy.instruments.qhy600sdk import ControlId, QhyChipInfo, StreamMode
 
 log = logging.getLogger(__name__)
+
+# mimic the measured live-mode behaviour: the SDK pipeline discards two
+# integrations (first frame = 3 x exptime) and then free-runs at
+# max(exptime, sensor floor)
+LIVE_PIPELINE_DEPTH = 2
+LIVE_FLOOR_S = 0.02
 
 
 @dataclass
@@ -29,6 +36,9 @@ class _MockCamera:
     params: dict[ControlId, float] = field(default_factory=dict)
 
     last_frame: np.ndarray | None = None
+
+    live_t0: float | None = None
+    live_delivered: int = 0
 
 
 class QhyCcdSdkMock:
@@ -201,6 +211,48 @@ class QhyCcdSdkMock:
             cam.last_frame = np.clip(img_f, 0, 65535).astype(np.uint16)
         else:
             cam.last_frame = np.clip(img_f / 256.0, 0, 255).astype(np.uint8)
+
+    def get_memory_length(self, handle: int) -> int:
+        cam = self._cams[int(handle)]
+        return int(cam.roi_width * cam.roi_height * (cam.bits_per_pixel // 8))
+
+    def begin_live(self, handle: int) -> None:
+        log.debug("begin_live(handle=%d)", handle)
+        cam = self._cams[int(handle)]
+        if cam.stream_mode is not StreamMode.LIVE:
+            raise RuntimeError("begin_live called while not in LIVE stream mode")
+        cam.live_t0 = time.monotonic()
+        cam.live_delivered = 0
+
+    def stop_live(self, handle: int) -> None:
+        log.debug("stop_live(handle=%d)", handle)
+        cam = self._cams.get(int(handle))
+        if cam is not None:
+            cam.live_t0 = None
+
+    def read_live_frame(self, handle: int, buf) -> tuple[bool, int, int, int, int]:
+        cam = self._cams[int(handle)]
+        if cam.live_t0 is None:
+            return False, 0, 0, 0, 0
+
+        exptime_s = float(cam.params.get(ControlId.EXPOSURE_US, 1e6)) / 1e6
+        period = max(exptime_s, LIVE_FLOOR_S)
+        elapsed = time.monotonic() - cam.live_t0
+        first_ready = (LIVE_PIPELINE_DEPTH + 1) * exptime_s
+        if elapsed < first_ready:
+            ready = 0
+        else:
+            ready = 1 + int((elapsed - first_ready) / period)
+        if ready <= cam.live_delivered:
+            return False, 0, 0, 0, 0
+
+        self.start_single_frame_exposure(handle)
+        frame = cam.last_frame
+        h, w = frame.shape
+        needed = frame.nbytes
+        memoryview(buf).cast("B")[:needed] = frame.tobytes(order="C")
+        cam.live_delivered += 1
+        return True, w, h, cam.bits_per_pixel, 1
 
     def cancel_exposure(self, handle: int) -> None:
         log.debug("cancel_exposure(handle=%d)", handle)

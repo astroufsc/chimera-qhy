@@ -167,9 +167,27 @@ class QhyCcdSdk:
         self._lib.IsQHYCCDControlAvailable.restype = ctypes.c_uint32
         self._lib.IsQHYCCDControlAvailable.argtypes = [ctypes.c_void_p, ctypes.c_int]
 
-        # The plugin currently uses single-frame mode.
         self._lib.ExpQHYCCDSingleFrame.restype = ctypes.c_int
         self._lib.ExpQHYCCDSingleFrame.argtypes = [ctypes.c_void_p]
+
+        self._lib.GetQHYCCDMemLength.restype = ctypes.c_uint32
+        self._lib.GetQHYCCDMemLength.argtypes = [ctypes.c_void_p]
+
+        self._lib.BeginQHYCCDLive.restype = ctypes.c_uint32
+        self._lib.BeginQHYCCDLive.argtypes = [ctypes.c_void_p]
+
+        self._lib.StopQHYCCDLive.restype = ctypes.c_uint32
+        self._lib.StopQHYCCDLive.argtypes = [ctypes.c_void_p]
+
+        self._lib.GetQHYCCDLiveFrame.restype = ctypes.c_uint32
+        self._lib.GetQHYCCDLiveFrame.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint8),
+        ]
 
         self._lib.CancelQHYCCDExposingAndReadout.restype = ctypes.c_int
         self._lib.CancelQHYCCDExposingAndReadout.argtypes = [ctypes.c_void_p]
@@ -380,6 +398,50 @@ class QhyCcdSdk:
         self._check_success(
             self._lib.CancelQHYCCDExposingAndReadout(self._as_handle(handle)),
             "CancelQHYCCDExposingAndReadout",
+        )
+
+    def get_memory_length(self, handle: int) -> int:
+        """Buffer size (bytes) the SDK wants for one frame at the current
+        geometry."""
+        return int(self._lib.GetQHYCCDMemLength(self._as_handle(handle)))
+
+    def begin_live(self, handle: int) -> None:
+        self._check_success(
+            self._lib.BeginQHYCCDLive(self._as_handle(handle)), "BeginQHYCCDLive"
+        )
+
+    def stop_live(self, handle: int) -> None:
+        self._check_success(
+            self._lib.StopQHYCCDLive(self._as_handle(handle)), "StopQHYCCDLive"
+        )
+
+    def read_live_frame(self, handle: int, buf) -> tuple[bool, int, int, int, int]:
+        """Poll for one live-mode frame into a caller-owned ctypes buffer.
+
+        Returns (got_frame, width, height, bits_per_pixel, channels).  A False
+        first element is the normal "no complete frame yet" answer, not an
+        error — the SDK reports readiness through the return code.
+        """
+        w = ctypes.c_uint32()
+        h = ctypes.c_uint32()
+        bpp = ctypes.c_uint32()
+        channels = ctypes.c_uint32()
+        rc = int(
+            self._lib.GetQHYCCDLiveFrame(
+                self._as_handle(handle),
+                ctypes.byref(w),
+                ctypes.byref(h),
+                ctypes.byref(bpp),
+                ctypes.byref(channels),
+                ctypes.cast(buf, ctypes.POINTER(ctypes.c_uint8)),
+            )
+        )
+        return (
+            rc == 0,
+            int(w.value),
+            int(h.value),
+            int(bpp.value),
+            int(channels.value),
         )
 
     def read_single_frame(
