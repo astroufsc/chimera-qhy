@@ -116,7 +116,7 @@ wheels = [
 [[package]]
 name = "chimera"
 version = "0.2"
-source = { git = "https://github.com/astroufsc/chimera.git#7db4114b1752957f92f27c3d68c9bc247efdfba3" }
+source = { git = "https://github.com/astroufsc/chimera.git#2bc610986b10b41998c81e70dd9c205678dde1e6" }
 dependencies = [
     { name = "astropy" },
     { name = "msgspec" },
