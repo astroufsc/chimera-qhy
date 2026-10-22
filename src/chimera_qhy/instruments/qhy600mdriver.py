@@ -2,8 +2,12 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 from __future__ import annotations
 
+import ctypes
 import logging
-from dataclasses import dataclass
+import threading
+import time
+from collections import deque
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -14,6 +18,35 @@ from chimera_qhy.instruments.qhy600sdk import (
     StreamMode,
 )
 from chimera_qhy.instruments.qhy600sdk_mock import QhyCcdSdkMock
+
+# polling GetQHYCCDLiveFrame with no sleep starves the SDK's own data thread
+# and the stream never delivers a frame
+STREAM_POLL_SLEEP_S = 0.0005
+
+
+@dataclass
+class StreamedFrame:
+    data: np.ndarray
+    index: int
+    arrival_wall: float  # time.time() at arrival
+    arrival_mono: float  # time.perf_counter() at arrival
+
+
+@dataclass
+class _StreamState:
+    exptime_s: float
+    bin_factor: int
+    roi: tuple[int, int, int, int] | None
+    queue_length: int
+
+    thread: threading.Thread | None = None
+    stop_event: threading.Event = field(default_factory=threading.Event)
+    cond: threading.Condition = field(default_factory=threading.Condition)
+    queue: deque[StreamedFrame] = field(default_factory=deque)
+    arrivals_mono: list[float] = field(default_factory=list)
+    next_index: int = 0
+    dropped: int = 0
+    error: Exception | None = None
 
 
 @dataclass
@@ -52,6 +85,7 @@ class QHY600MDriver:
         self._sdk_library_path = sdk_library_path
         self._sdk: QhyCcdSdk | QhyCcdSdkMock | None = None
         self._use_mock_sdk = bool(use_mock_sdk)
+        self._stream: _StreamState | None = None
 
         self.state = Qhy600State(
             readout_mode_index=int(readout_mode_index), gain=float(gain)
@@ -116,6 +150,7 @@ class QHY600MDriver:
         if not self._sdk:
             return
 
+        self.end_stream()
         try:
             if self.state.camera_handle:
                 self._sdk.close_camera(self.state.camera_handle)
@@ -124,6 +159,18 @@ class QHY600MDriver:
             self.state.camera_handle = None
 
     def start_exposure(
+        self,
+        exptime_s: float,
+        *,
+        bin_factor: int = 1,
+        roi: tuple[int, int, int, int] | None = None,
+    ) -> None:
+        if self.stream_active:
+            self.end_stream()
+        self._configure_acquisition(exptime_s, bin_factor=bin_factor, roi=roi)
+        self._sdk.start_single_frame_exposure(self.state.camera_handle)
+
+    def _configure_acquisition(
         self,
         exptime_s: float,
         *,
@@ -190,7 +237,179 @@ class QHY600MDriver:
             self.state.roi_height,
         )
 
-        self._sdk.start_single_frame_exposure(self.state.camera_handle)
+    # -- stream (live/video) acquisition ------------------------------------
+
+    @property
+    def stream_active(self) -> bool:
+        return self._stream is not None
+
+    @property
+    def stream_dropped(self) -> int:
+        return self._stream.dropped if self._stream else 0
+
+    def stream_matches(
+        self,
+        exptime_s: float,
+        bin_factor: int,
+        roi: tuple[int, int, int, int] | None,
+    ) -> bool:
+        s = self._stream
+        return s is not None and (s.exptime_s, s.bin_factor, s.roi) == (
+            float(exptime_s),
+            int(bin_factor),
+            roi,
+        )
+
+    def begin_stream(
+        self,
+        exptime_s: float,
+        *,
+        bin_factor: int = 1,
+        roi: tuple[int, int, int, int] | None = None,
+        queue_length: int = 8,
+    ) -> None:
+        """Switch the camera into live mode and start a reader thread.
+
+        Live mode must be entered by switching an already-initialized camera
+        (stream mode + re-init); opening directly in live mode never delivers
+        a frame.  Frames land in a bounded queue: the SDK holds at most the
+        latest frame itself, so a slow consumer loses data — the queue absorbs
+        consumer latency and anything pushed out of it is counted in
+        ``stream_dropped``.
+        """
+        if not self._sdk or not self.state.camera_handle:
+            raise RuntimeError("Camera not open")
+        if self._stream is not None:
+            self.end_stream()
+
+        self._sdk.set_stream_mode(self.state.camera_handle, StreamMode.LIVE)
+        self._sdk.initialize_camera(self.state.camera_handle)
+        self._configure_acquisition(exptime_s, bin_factor=bin_factor, roi=roi)
+
+        stream = _StreamState(
+            exptime_s=float(exptime_s),
+            bin_factor=int(bin_factor),
+            roi=roi,
+            queue_length=max(1, int(queue_length)),
+        )
+        self._sdk.begin_live(self.state.camera_handle)
+        stream.thread = threading.Thread(
+            target=self._stream_reader, args=(stream,), daemon=True
+        )
+        self._stream = stream
+        stream.thread.start()
+        self.log.info(
+            "Stream started: %.3fs, bin=%d, roi=%s", exptime_s, bin_factor, roi
+        )
+
+    def _stream_reader(self, stream: _StreamState) -> None:
+        handle = self.state.camera_handle
+        nbytes = self._sdk.get_memory_length(handle)
+        buf = bytearray(int(nbytes))
+        c_buf = (ctypes.c_uint8 * len(buf)).from_buffer(buf)
+
+        try:
+            while not stream.stop_event.is_set():
+                ok, w, h, bpp, channels = self._sdk.read_live_frame(handle, c_buf)
+                if not ok:
+                    time.sleep(STREAM_POLL_SLEEP_S)
+                    continue
+                arrival_wall = time.time()
+                arrival_mono = time.perf_counter()
+                dtype = np.uint16 if bpp == 16 else np.uint8
+                # copy: the SDK reuses this buffer on the next frame
+                data = (
+                    np.frombuffer(buf, dtype=dtype, count=w * h).reshape((h, w)).copy()
+                )
+                with stream.cond:
+                    if len(stream.queue) >= stream.queue_length:
+                        lost = stream.queue.popleft()
+                        stream.dropped += 1
+                        self.log.warning(
+                            "Stream consumer too slow: dropped frame %d "
+                            "(%d dropped so far)",
+                            lost.index,
+                            stream.dropped,
+                        )
+                    stream.queue.append(
+                        StreamedFrame(
+                            data=data,
+                            index=stream.next_index,
+                            arrival_wall=arrival_wall,
+                            arrival_mono=arrival_mono,
+                        )
+                    )
+                    stream.arrivals_mono.append(arrival_mono)
+                    stream.next_index += 1
+                    stream.cond.notify_all()
+        except Exception as exc:
+            self.log.exception("Stream reader died")
+            with stream.cond:
+                stream.error = exc
+                stream.cond.notify_all()
+
+    def next_stream_frame(
+        self, timeout_s: float, abort_event: threading.Event | None = None
+    ) -> StreamedFrame | None:
+        """Pop the oldest unconsumed stream frame; None if aborted."""
+        stream = self._stream
+        if stream is None:
+            raise RuntimeError("No stream running")
+
+        deadline = time.perf_counter() + float(timeout_s)
+        with stream.cond:
+            while not stream.queue:
+                if abort_event is not None and abort_event.is_set():
+                    return None
+                if stream.error is not None:
+                    raise RuntimeError("Stream reader failed") from stream.error
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    raise TimeoutError(f"No stream frame within {timeout_s:.1f}s")
+                stream.cond.wait(min(0.1, remaining))
+            return stream.queue.popleft()
+
+    def stream_period(self) -> float | None:
+        """Frame period fitted from the reader's own arrival timestamps.
+
+        The sensor crystal is a few hundred ppm off the host clock and the
+        SDK's own period figures are no better, so the measured slope is the
+        only trustworthy period source.
+        """
+        stream = self._stream
+        if stream is None:
+            return None
+        with stream.cond:
+            arrivals = list(stream.arrivals_mono)
+        if len(arrivals) < 8:
+            return None
+        idx = np.arange(len(arrivals), dtype=float)
+        slope = np.polyfit(idx, np.array(arrivals), 1)[0]
+        return float(slope)
+
+    def end_stream(self) -> None:
+        """Stop the reader, leave live mode, restore single-frame mode."""
+        stream = self._stream
+        if stream is None:
+            return
+        self._stream = None
+        stream.stop_event.set()
+        if stream.thread is not None:
+            stream.thread.join(timeout=5.0)
+        try:
+            self._sdk.stop_live(self.state.camera_handle)
+        except Exception:
+            self.log.exception("Error stopping live mode")
+        try:
+            self._sdk.set_stream_mode(self.state.camera_handle, StreamMode.SINGLE_FRAME)
+            self._sdk.initialize_camera(self.state.camera_handle)
+        except Exception:
+            self.log.exception("Error restoring single-frame mode")
+        self.log.info(
+            "Stream ended: %d frames delivered, %d dropped",
+            stream.next_index,
+            stream.dropped,
+        )
 
     def cancel_exposure(self) -> None:
         """Abort an in-progress exposure/readout on the camera."""

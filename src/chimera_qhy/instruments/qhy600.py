@@ -15,6 +15,34 @@ from chimera_qhy.instruments.qhy600mdriver import QHY600MDriver
 # names the camera (so a QHY600C reports itself as such)
 DEFAULT_CAMERA_MODEL = "QHY600M"
 
+# measured acquisition costs (QHY600M, High Gain 16BIT — see docs/live-mode.md):
+# single-frame mode wastes ~0.95 s + 0.20 s per 1000 unbinned rows on every
+# frame, while a stream pays once: two discarded pipeline integrations
+# (first frame = 3 x exptime) plus the stream-mode switch round trip.
+SINGLE_DEAD_BASE_S = 0.95
+SINGLE_DEAD_PER_ROW_S = 0.20e-3
+STREAM_SETUP_S = 3.8
+
+
+def choose_acquisition_mode(
+    configured: str, frames: int, exptime_s: float, sensor_rows: int
+) -> str:
+    """Pick "single" or "stream" for one expose request.
+
+    A stream never serves a lone frame — its 2-integration pipeline discard
+    triples the wall time of a one-shot exposure.
+    """
+    configured = str(configured).lower()
+    if configured not in ("single", "stream", "auto"):
+        raise ValueError(f"invalid acquisition_mode: {configured!r}")
+    if configured == "single" or frames < 2:
+        return "single"
+    if configured == "stream":
+        return "stream"
+    dead_single = SINGLE_DEAD_BASE_S + SINGLE_DEAD_PER_ROW_S * sensor_rows
+    stream_overhead = 2.0 * exptime_s + STREAM_SETUP_S
+    return "stream" if stream_overhead < frames * dead_single else "single"
+
 
 class QHY600(CameraBase):
     """QHY600 camera as a Chimera instrument."""
@@ -28,6 +56,10 @@ class QHY600(CameraBase):
         "readout_mode_index": 0,
         "gain": 10.0,
         "fake": False,
+        # single | stream | auto: whether multi-frame requests run through the
+        # SDK's live (video) path, which has no per-frame dead time
+        "acquisition_mode": "single",
+        "stream_queue_length": 8,
         # INSTRUME/CCD header text
         "camera_model": DEFAULT_CAMERA_MODEL,
         "ccd_model": "Sony IMX455",
@@ -56,6 +88,9 @@ class QHY600(CameraBase):
         self._binning_factors = {"1x1": 1, "2x2": 2, "3x3": 3, "4x4": 4}
 
         self._last_frame_start: dt.datetime | None = None
+        self._pending_stream_frame = None
+        self._stream_owner = None
+        self._stream_frames_left = 0
 
         readout_mode = ReadoutMode()
         readout_mode.mode = int(self["readout_mode_index"])
@@ -161,6 +196,21 @@ class QHY600(CameraBase):
         )
         bin_factor = self._binning_factors[binning]
 
+        acq = choose_acquisition_mode(
+            self["acquisition_mode"], int(image_request["frames"]), exptime_s, height
+        )
+        # a frame staged by an aborted request must not leak into this one
+        self._pending_stream_frame = None
+
+        if acq == "stream":
+            return self._expose_stream(
+                image_request, exptime_s, bin_factor, (left, top, width, height)
+            )
+
+        # a stream left over from an aborted request must not outlive it
+        if self.drv.stream_active:
+            self.drv.end_stream()
+
         self.drv.start_exposure(
             exptime_s,
             bin_factor=bin_factor,
@@ -180,6 +230,40 @@ class QHY600(CameraBase):
 
         self.expose_complete(image_request, status)
 
+    def _expose_stream(self, image_request, exptime_s, bin_factor, roi):
+        # one stream per request: keying on the request object (not just the
+        # geometry) retires any stream an aborted request left behind
+        if self._stream_owner is not image_request or not self.drv.stream_matches(
+            exptime_s, bin_factor, roi
+        ):
+            self.drv.begin_stream(
+                exptime_s,
+                bin_factor=bin_factor,
+                roi=roi,
+                queue_length=int(self["stream_queue_length"]),
+            )
+            self._stream_owner = image_request
+            self._stream_frames_left = int(image_request["frames"])
+
+        # first frame of a fresh stream arrives after 3 x exptime (2-deep
+        # SDK pipeline); later ones after ~1 x
+        frame = self.drv.next_stream_frame(
+            3.0 * exptime_s + 30.0, abort_event=self.abort
+        )
+        if frame is None:  # aborted
+            self.drv.end_stream()
+            self._stream_owner = None
+            self.expose_complete(image_request, CameraStatus.ABORTED)
+            return
+
+        self._pending_stream_frame = frame
+        # integration start estimated from arrival; the constant transfer
+        # latency is not yet calibrated out (DATEARR keeps the raw arrival)
+        self._last_frame_start = dt.datetime.fromtimestamp(
+            frame.arrival_wall - exptime_s, dt.UTC
+        ).replace(tzinfo=None)
+        self.expose_complete(image_request, CameraStatus.OK)
+
     def _readout(self, image_request):
         (mode, binning, top, left, width, height) = self._get_readout_mode_info(
             image_request["binning"], image_request["window"]
@@ -187,12 +271,36 @@ class QHY600(CameraBase):
 
         self.readout_begin(image_request)
 
-        try:
-            img = self.drv.start_readout(mode.mode, top, left, width, height)
-        except Exception:
-            self.log.exception("Error during readout")
-            self.readout_complete(None, CameraStatus.ABORTED)
-            return None
+        frame = self._pending_stream_frame
+        self._pending_stream_frame = None
+        if frame is not None:
+            img = frame.data
+            period = self.drv.stream_period()
+            image_request.headers += [
+                ("ACQMODE", "STREAM", "acquisition mode"),
+                ("FRAMEIDX", frame.index, "frame index within the stream"),
+                (
+                    "DATEARR",
+                    dt.datetime.fromtimestamp(frame.arrival_wall, dt.UTC)
+                    .replace(tzinfo=None)
+                    .isoformat(),
+                    "frame arrival time (UTC)",
+                ),
+                (
+                    "FRMPER",
+                    round(period, 6) if period is not None else 0.0,
+                    "stream frame period fitted from arrivals [s]",
+                ),
+                ("NDROP", self.drv.stream_dropped, "stream frames dropped so far"),
+            ]
+        else:
+            image_request.headers += [("ACQMODE", "SINGLE", "acquisition mode")]
+            try:
+                img = self.drv.start_readout(mode.mode, top, left, width, height)
+            except Exception:
+                self.log.exception("Error during readout")
+                self.readout_complete(None, CameraStatus.ABORTED)
+                return None
 
         image = self._save_image(
             image_request,
@@ -203,6 +311,12 @@ class QHY600(CameraBase):
                 "binning_factor": self._binning_factors[binning],
             },
         )
+
+        if frame is not None:
+            self._stream_frames_left -= 1
+            if self._stream_frames_left <= 0:
+                self.drv.end_stream()
+                self._stream_owner = None
 
         self.readout_complete(image.url(), CameraStatus.OK)
         return image
